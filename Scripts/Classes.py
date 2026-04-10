@@ -202,9 +202,6 @@ class Lesson:
     def on_message(self, wsapp, message):
         data = dict_result(message)
         op = data["op"]
-        if is_debug():
-            print(data)
-            self.add_message(str(data), 0)
         if op == "hello":
             presentations = list(
                 set(
@@ -328,12 +325,93 @@ class Lesson:
                 time_left = data["limit"]
             # 筛选未到期题目
             if time_left > 0 or time_left == -1:
-                if self.config["auto_answer"]:
+                # Trigger Auto-Solve via LLM if enabled, otherwise use basic fallback
+                if self.config.get("auto_solve_enabled", False):
+                    self.add_message(
+                        f"检测到问题 {data['problemid']}，已开启AI自动解答", 3
+                    )
+                    self.start_ai_answer(data["problemid"], time_left)
+                elif self.config.get("auto_answer", False):
                     self.start_answer(data["problemid"], time_left)
                 else:
                     self.add_message(
                         "%s检测到问题，但未开启自动回答" % self.lessonname, 3
                     )
+
+    def start_ai_answer(self, problemid, limit):
+        import os
+
+        for promble in self.problems_ls:
+            if promble["problemId"] == problemid:
+                if promble["result"] is not None:
+                    return
+                # Try to locate the image path
+                lesson_dir = (
+                    self.main_ui.validateTitle(self.lessonname)
+                    if hasattr(self.main_ui, "validateTitle")
+                    else self.lessonname.replace("/", "_").strip()
+                )
+                index = promble["index"]
+
+                # Look into cache dir to find the image
+                cache_dir = f"downloads/rainclasscache/{lesson_dir}"
+                if not os.path.exists(cache_dir):
+                    self.add_message(
+                        f"Error: Cache dir not found for AI solve: {cache_dir}", 4
+                    )
+                    return
+
+                presentations = [
+                    p
+                    for p in os.listdir(cache_dir)
+                    if os.path.isdir(os.path.join(cache_dir, p))
+                ]
+                image_path = None
+                for pres in presentations:
+                    pres_dir = os.path.join(cache_dir, pres)
+                    timestamps = (
+                        [
+                            t
+                            for t in sorted(os.listdir(pres_dir))
+                            if os.path.isdir(os.path.join(pres_dir, t))
+                        ]
+                        if os.path.exists(pres_dir)
+                        else []
+                    )
+                    if timestamps:
+                        img_file = os.path.join(
+                            pres_dir, timestamps[-1], f"{index}.jpg"
+                        )
+                        if os.path.exists(img_file):
+                            image_path = img_file
+                            break
+
+                if not image_path:
+                    self.add_message(
+                        f"Error: Image not found for problem index {index}", 4
+                    )
+                    return
+
+                def solve_and_submit():
+                    from Scripts.AI import AISolver
+
+                    solver = AISolver()
+                    result = solver.solve(image_path)
+
+                    if result.get("error"):
+                        self.add_message(f"AI Solve Error: {result['error']}", 4)
+                        return
+
+                    answers = result.get("answer")
+                    if answers:
+                        self.answer_questions(
+                            problemid, promble["problemType"], answers, limit
+                        )
+                    else:
+                        self.add_message("AI failed to extract a valid answer.", 4)
+
+                threading.Thread(target=solve_and_submit, daemon=True).start()
+                break
 
     def start_answer(self, problemid, limit):
         for promble in self.problems_ls:
@@ -391,7 +469,7 @@ class Lesson:
         title = rtn["title"]
         timestamp = rtn["startTime"] // 1000
         time_str = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(timestamp))
-        index = self.main_ui.tableWidget.rowCount()
+        index = len(getattr(self.main_ui, "courses", []))
         self.add_course([self.lessonname, title, teacher, time_str], index)
         if self.lessonname.find("清华实践") != -1:
             meg = "%s测试课程，不进行监听" % self.lessonname

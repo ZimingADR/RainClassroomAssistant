@@ -1,17 +1,8 @@
+import os
 import sys
 
-from PyQt5 import QtWidgets
-
-from UI.MainWindow import MainWindow_Ui
-
 if __name__ == "__main__":
-    # 初始化
-    app = QtWidgets.QApplication(sys.argv)
-    main = QtWidgets.QMainWindow()
-    ui = MainWindow_Ui()
-    ui.setupUi(main)
-    main.show()
-    # 启动监听
-    ui.active()
-    # 主窗体循环
-    app.exec_()
+    print("RainClassroomAssistant is now a headless web service.")
+    print("Please run `server.py` or use systemd to start the application.")
+    print("Example: uvicorn server:app --host 0.0.0.0 --port 8000")
+    sys.exit(1)

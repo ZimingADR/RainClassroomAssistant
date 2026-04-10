@@ -1,0 +1,25 @@
+[Unit]
+Description=RainClassroom Headless Assistant (FastAPI)
+After=network.target
+
+[Service]
+# Run as the standard BT Panel web user (adjust if needed, e.g., root or www)
+User=www
+Group=www
+
+# Assuming the app is cloned in /www/wwwroot/RainClassroomAssistant
+WorkingDirectory=/www/wwwroot/RainClassroomAssistant
+
+# Load virtual environment binaries if applicable, otherwise use system Python
+# e.g., ExecStart=/www/wwwroot/RainClassroomAssistant/venv/bin/uvicorn server:app --host 0.0.0.0 --port 8000 --workers 1
+ExecStart=/usr/bin/env uvicorn server:app --host 0.0.0.0 --port 8000 --workers 1
+
+# Automatically restart if the process crashes
+Restart=always
+RestartSec=5
+
+# Set environment variables directly or rely on the .env file in WorkingDirectory
+Environment="PATH=/usr/local/bin:/usr/bin:/bin"
+
+[Install]
+WantedBy=multi-user.target
