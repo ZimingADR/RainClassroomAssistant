@@ -1,13 +1,15 @@
+import hashlib
 import json
 import os
 from io import BytesIO
 
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from PIL import Image
 
+from Scripts.auth import verify_passkey
 from Scripts.HeadlessUI import HeadlessUI
 
 app = FastAPI(title="RainClassroom Headless Assistant")
@@ -53,7 +55,37 @@ async def read_root(request: Request):
     )
 
 
-@app.get("/api/config")
+@app.post("/api/login")
+def login(req: Request, response: Response, passkey: str = ""):
+    expected_passkey = os.environ.get("WEBUI_PASSKEY", "").strip()
+    if not expected_passkey:
+        return {"status": "success", "message": "Authentication disabled"}
+
+    # Get from JSON body if not in query params
+    if not passkey:
+        import asyncio
+
+        body = asyncio.run(req.json())
+        passkey = body.get("passkey", "")
+
+    if passkey == expected_passkey:
+        token = hashlib.sha256(passkey.encode()).hexdigest()
+        response.set_cookie(
+            key="auth_token", value=token, httponly=True, max_age=86400 * 30
+        )
+        return {"status": "success"}
+
+    response.status_code = 401
+    return {"status": "failed", "message": "Invalid passkey"}
+
+
+@app.post("/api/logout")
+def logout(response: Response):
+    response.delete_cookie("auth_token")
+    return {"status": "success"}
+
+
+@app.get("/api/config", dependencies=[Depends(verify_passkey)])
 async def get_config():
     import dotenv
 
@@ -85,7 +117,7 @@ class ConfigUpdateRequest(BaseModel):
     llm_prompt: str
 
 
-@app.post("/api/config")
+@app.post("/api/config", dependencies=[Depends(verify_passkey)])
 def update_config(req: ConfigUpdateRequest):
     import dotenv
 
@@ -119,7 +151,7 @@ def update_config(req: ConfigUpdateRequest):
     return {"status": "success"}
 
 
-@app.get("/api/logs")
+@app.get("/api/logs", dependencies=[Depends(verify_passkey)])
 async def get_logs():
     return list(headless_ui.logs)
 
@@ -142,7 +174,7 @@ class SolveRequest(BaseModel):
     image_path: str
 
 
-@app.post("/api/solve")
+@app.post("/api/solve", dependencies=[Depends(verify_passkey)])
 def solve_manual(req: SolveRequest):
     from Scripts.AI import AISolver
 
@@ -161,7 +193,7 @@ def solve_manual(req: SolveRequest):
     return result
 
 
-@app.post("/api/toggle-auto-solve")
+@app.post("/api/toggle-auto-solve", dependencies=[Depends(verify_passkey)])
 async def toggle_auto_solve():
     current = headless_ui.config.get("auto_solve_enabled", False)
     headless_ui.config["auto_solve_enabled"] = not current
@@ -173,7 +205,7 @@ async def toggle_auto_solve():
     return {"auto_solve": not current}
 
 
-@app.post("/api/toggle-monitor")
+@app.post("/api/toggle-monitor", dependencies=[Depends(verify_passkey)])
 async def toggle_monitor():
     if headless_ui.is_active:
         headless_ui.deactive()
@@ -182,7 +214,7 @@ async def toggle_monitor():
     return {"is_active": headless_ui.is_active}
 
 
-@app.get("/api/lessons")
+@app.get("/api/lessons", dependencies=[Depends(verify_passkey)])
 async def list_lessons():
     # Lazy load downloaded lessons (Structure: downloads/rainclasscache/LessonName/PresentationName/Timestamp)
     lessons_dir = "downloads/rainclasscache"
@@ -203,7 +235,10 @@ async def list_lessons():
     return {"lessons": lessons}
 
 
-@app.get("/api/slides/{lesson_name}/{presentation_name}")
+@app.get(
+    "/api/slides/{lesson_name}/{presentation_name}",
+    dependencies=[Depends(verify_passkey)],
+)
 async def list_slides(lesson_name: str, presentation_name: str):
     base_dir = os.path.abspath(os.path.join(os.getcwd(), "downloads/rainclasscache"))
     pres_path = os.path.abspath(os.path.join(base_dir, lesson_name, presentation_name))
@@ -246,7 +281,7 @@ async def list_slides(lesson_name: str, presentation_name: str):
     return {"images": images, "timestamp": latest_ts}
 
 
-@app.get("/thumbnail/{path:path}")
+@app.get("/thumbnail/{path:path}", dependencies=[Depends(verify_passkey)])
 def get_thumbnail(path: str, response: Response):
     """
     Generate and serve a lightweight WebP thumbnail of the image.

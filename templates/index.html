@@ -16,6 +16,17 @@
     </style>
 </head>
 <body class="bg-gray-100 font-sans">
+    <!-- Login Overlay -->
+    <div id="login-overlay" class="fixed inset-0 bg-gray-900 bg-opacity-95 z-[100] hidden flex justify-center items-center">
+        <div class="bg-white rounded-lg p-8 w-96 shadow-2xl">
+            <h2 class="text-2xl font-bold mb-4 text-center text-gray-800">Authentication Required</h2>
+            <p class="text-sm text-gray-500 mb-6 text-center">Please enter the WebUI Passkey configured in your .env file.</p>
+            <input type="password" id="login-passkey" class="w-full border border-gray-300 rounded-md p-3 mb-4 text-center focus:ring-2 focus:ring-blue-500 outline-none" placeholder="Enter Passkey...">
+            <button id="login-btn" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 rounded-md shadow transition">Login</button>
+            <p id="login-error" class="text-red-500 text-sm mt-3 text-center hidden"></p>
+        </div>
+    </div>
+
     <div class="container mx-auto p-4 max-w-6xl">
         <header class="bg-white shadow rounded-lg p-6 mb-6 flex justify-between items-center">
             <div>
@@ -25,6 +36,9 @@
             <div class="flex gap-2">
                 <button id="toggle-monitor-btn" class="bg-blue-500 hover:bg-blue-600 text-white px-4 py-2 rounded shadow transition">
                     Toggle Monitor
+                </button>
+                <button id="logout-btn" class="bg-gray-200 hover:bg-gray-300 text-gray-700 px-4 py-2 rounded shadow transition">
+                    Logout
                 </button>
             </div>
         </header>
@@ -110,11 +124,26 @@
     </div>
 
     <script>
+        // Helper to check for 401
+        function handleAuthError(res) {
+            if (res.status === 401) {
+                document.getElementById('login-overlay').classList.remove('hidden');
+                throw new Error("Unauthorized");
+            }
+            return res;
+        }
+
         // Setup base polling and state
         async function fetchStatus() {
             try {
                 const res = await fetch('/api/status');
                 const data = await res.json();
+
+                // Automatically check if authenticated
+                try {
+                    await fetch('/api/lessons').then(handleAuthError);
+                    document.getElementById('login-overlay').classList.add('hidden');
+                } catch(e) {}
 
                 const statusText = document.getElementById('status-text');
                 const monitorBtn = document.getElementById('toggle-monitor-btn');
@@ -167,7 +196,8 @@
         // Config Logic
         document.getElementById('open-config-btn').addEventListener('click', async () => {
             try {
-                const res = await fetch('/api/config');
+                let res = await fetch('/api/config');
+                res = handleAuthError(res);
                 const data = await res.json();
 
                 document.getElementById('cfg-sessionid').value = data.json.sessionid || '';
@@ -225,7 +255,8 @@
         // Slides Logic
         async function loadLessons() {
             try {
-                const res = await fetch('/api/lessons');
+                let res = await fetch('/api/lessons');
+                res = handleAuthError(res);
                 const data = await res.json();
                 const list = document.getElementById('lessons-list');
 
@@ -262,7 +293,8 @@
             container.innerHTML = '<p class="text-center text-gray-500 mt-10">Loading slides...</p>';
 
             try {
-                const res = await fetch(`/api/slides/${encodeURIComponent(lessonName)}/${encodeURIComponent(presName)}`);
+                let res = await fetch(`/api/slides/${encodeURIComponent(lessonName)}/${encodeURIComponent(presName)}`);
+                res = handleAuthError(res);
                 const data = await res.json();
 
                 if (!data.images || data.images.length === 0) {
@@ -312,11 +344,12 @@
 
             try {
                 // Post to solve endpoint
-                const res = await fetch('/api/solve', {
+                let res = await fetch('/api/solve', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ image_path: path })
                 });
+                res = handleAuthError(res);
                 const data = await res.json();
 
                 if (data.error) {
@@ -334,6 +367,37 @@
                 btnElem.innerHTML = 'Solve & Save';
             }
         }
+
+        // Login functionality
+        document.getElementById('login-btn').addEventListener('click', async () => {
+            const pk = document.getElementById('login-passkey').value;
+            const res = await fetch('/api/login', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ passkey: pk })
+            });
+            const data = await res.json();
+            if (data.status === "success") {
+                document.getElementById('login-overlay').classList.add('hidden');
+                document.getElementById('login-error').classList.add('hidden');
+                fetchStatus();
+                fetchLogs();
+                loadLessons();
+            } else {
+                document.getElementById('login-error').innerText = data.message || "Invalid passkey";
+                document.getElementById('login-error').classList.remove('hidden');
+            }
+        });
+
+        document.getElementById('login-passkey').addEventListener('keyup', (e) => {
+            if (e.key === 'Enter') document.getElementById('login-btn').click();
+        });
+
+        document.getElementById('logout-btn').addEventListener('click', async () => {
+            await fetch('/api/logout', { method: 'POST' });
+            document.getElementById('login-passkey').value = '';
+            document.getElementById('login-overlay').classList.remove('hidden');
+        });
 
         // Initialize polling
         fetchStatus();
