@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RainClassroom Assistant</title>
+    <!-- Use Tailwind CDN, but browser should cache this after first load -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        .loading {
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="bg-gray-100 font-sans">
+    <!-- Login Overlay -->
+    <div id="login-overlay" class="fixed inset-0 bg-gray-900 bg-opacity-95 z-[100] hidden flex justify-center items-center">
+        <div class="bg-white rounded-lg p-8 w-96 shadow-2xl">
+            <h2 class="text-2xl font-bold mb-4 text-center text-gray-800">Authentication Required</h2>
+            <p class="text-sm text-gray-500 mb-6 text-center">Please enter the WebUI Passkey configured in your .env file.</p>
+            <input type="password" id="login-passkey" class="w-full border border-gray-300 rounded-md p-3 mb-4 text-center focus:ring-2 focus:ring-blue-500 outline-none" placeholder="Enter Passkey...">
+            <button id="login-btn" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 rounded-md shadow transition">Login</button>
+            <p id="login-error" class="text-red-500 text-sm mt-3 text-center hidden"></p>
+        </div>
+    </div>
+
+    <div class="container mx-auto p-4 max-w-6xl">
+        <header class="bg-white shadow rounded-lg p-6 mb-6 flex justify-between items-center">
+            <div>
+                <h1 class="text-2xl font-bold text-gray-800">RainClassroom Assistant (Headless)</h1>
+                <p id="status-text" class="text-sm text-gray-500 mt-1">Checking status...</p>
+            </div>
+            <div class="flex gap-2">
+                <button id="toggle-monitor-btn" class="bg-blue-500 hover:bg-blue-600 text-white px-4 py-2 rounded shadow transition">
+                    Toggle Monitor
+                </button>
+                <button id="logout-btn" class="bg-gray-200 hover:bg-gray-300 text-gray-700 px-4 py-2 rounded shadow transition">
+                    Logout
+                </button>
+            </div>
+        </header>
+
+        <!-- Configuration Modal -->
+        <div id="config-modal" class="fixed inset-0 bg-gray-600 bg-opacity-50 hidden flex justify-center items-center z-50">
+            <div class="bg-white rounded-lg p-6 w-[500px] shadow-xl">
+                <h2 class="text-xl font-bold mb-4">Configuration</h2>
+                <div class="space-y-4">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">RainClassroom Session ID</label>
+                        <input type="text" id="cfg-sessionid" class="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2 text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">Region</label>
+                        <select id="cfg-region" class="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2 text-sm">
+                            <option value="1">荷塘雨课堂</option>
+                            <option value="2">长江雨课堂</option>
+                            <option value="3">黄河雨课堂</option>
+                            <option value="4">雨课堂</option>
+                        </select>
+                    </div>
+                    <div class="border-t pt-4">
+                        <label class="block text-sm font-medium text-gray-700">LLM API Key</label>
+                        <input type="password" id="cfg-llm-key" class="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2 text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">LLM API Base URL</label>
+                        <input type="text" id="cfg-llm-base" class="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2 text-sm" placeholder="https://api.openai.com/v1">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">LLM Model Name</label>
+                        <input type="text" id="cfg-llm-model" class="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2 text-sm" placeholder="gpt-3.5-turbo">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">LLM Prompt Template</label>
+                        <textarea id="cfg-llm-prompt" class="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2 text-sm h-24"></textarea>
+                    </div>
+                </div>
+                <div class="mt-6 flex justify-end gap-2">
+                    <button id="cfg-cancel-btn" class="bg-gray-200 text-gray-800 px-4 py-2 rounded shadow hover:bg-gray-300">Cancel</button>
+                    <button id="cfg-save-btn" class="bg-blue-600 text-white px-4 py-2 rounded shadow hover:bg-blue-700">Save</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <!-- Sidebar: Lessons -->
+            <div class="bg-white shadow rounded-lg p-4 col-span-1 h-[80vh] flex flex-col">
+                <div class="flex justify-between items-center border-b pb-2 mb-4">
+                    <h2 class="text-lg font-semibold">Lessons</h2>
+                    <button id="open-config-btn" class="text-sm bg-gray-200 hover:bg-gray-300 text-gray-700 px-2 py-1 rounded shadow">Settings</button>
+                </div>
+                <div class="overflow-y-auto flex-1">
+                    <ul id="lessons-list" class="space-y-2">
+                        <li class="text-gray-500 text-sm">Loading lessons...</li>
+                    </ul>
+                </div>
+            </div>
+
+            <!-- Main area: Slides -->
+            <div class="bg-white shadow rounded-lg p-4 col-span-2 h-[80vh] flex flex-col">
+                <div class="flex justify-between items-center border-b pb-2 mb-4">
+                    <h2 id="slides-title" class="text-lg font-semibold">Select a presentation</h2>
+                    <div class="flex gap-2 items-center">
+                        <label class="flex items-center gap-1 text-sm text-gray-700">
+                            <input type="checkbox" id="auto-solve-toggle" class="form-checkbox h-4 w-4 text-blue-600">
+                            Auto-Solve
+                        </label>
+                    </div>
+                </div>
+
+                <div id="slides-container" class="flex-1 overflow-y-auto space-y-6">
+                    <p class="text-gray-500 text-center mt-10">No presentation selected.</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Logs -->
+        <div class="bg-gray-800 text-gray-300 p-4 mt-6 rounded-lg shadow h-48 overflow-y-auto text-sm font-mono" id="logs-container">
+            Loading logs...
+        </div>
+    </div>
+
+    <script>
+        // Helper to check for 401
+        function handleAuthError(res) {
+            if (res.status === 401) {
+                document.getElementById('login-overlay').classList.remove('hidden');
+                throw new Error("Unauthorized");
+            }
+            return res;
+        }
+
+        // Setup base polling and state
+        async function fetchStatus() {
+            try {
+                const res = await fetch('/api/status');
+                const data = await res.json();
+
+                // Automatically check if authenticated
+                try {
+                    await fetch('/api/lessons').then(handleAuthError);
+                    document.getElementById('login-overlay').classList.add('hidden');
+                } catch(e) {}
+
+                const statusText = document.getElementById('status-text');
+                const monitorBtn = document.getElementById('toggle-monitor-btn');
+                const autoSolveToggle = document.getElementById('auto-solve-toggle');
+
+                let text = data.logged_in ? `Logged in as ${data.user_info.name || 'Unknown'}` : 'Not logged in';
+                text += ` | Monitor: ${data.is_active ? 'Active' : 'Stopped'}`;
+                statusText.innerText = text;
+
+                if (data.is_active) {
+                    monitorBtn.innerText = 'Stop Monitor';
+                    monitorBtn.classList.replace('bg-blue-500', 'bg-red-500');
+                    monitorBtn.classList.replace('hover:bg-blue-600', 'hover:bg-red-600');
+                } else {
+                    monitorBtn.innerText = 'Start Monitor';
+                    monitorBtn.classList.replace('bg-red-500', 'bg-blue-500');
+                    monitorBtn.classList.replace('hover:bg-red-600', 'hover:bg-blue-600');
+                }
+
+                autoSolveToggle.checked = data.auto_solve;
+            } catch (e) {
+                console.error(e);
+            }
+        }
+
+        async function fetchLogs() {
+            try {
+                const res = await fetch('/api/logs');
+                const data = await res.json();
+                const container = document.getElementById('logs-container');
+                container.innerHTML = data.map(log => `<div>${log.message}</div>`).join('');
+                container.scrollTop = container.scrollHeight;
+            } catch (e) {
+                console.error(e);
+            }
+        }
+
+        document.getElementById('toggle-monitor-btn').addEventListener('click', async () => {
+            await fetch('/api/toggle-monitor', { method: 'POST' });
+            fetchStatus();
+        });
+
+        document.getElementById('auto-solve-toggle').addEventListener('change', async (e) => {
+            e.target.disabled = true;
+            await fetch('/api/toggle-auto-solve', { method: 'POST' });
+            await fetchStatus();
+            e.target.disabled = false;
+        });
+
+        // Config Logic
+        document.getElementById('open-config-btn').addEventListener('click', async () => {
+            try {
+                let res = await fetch('/api/config');
+                res = handleAuthError(res);
+                const data = await res.json();
+
+                document.getElementById('cfg-sessionid').value = data.json.sessionid || '';
+                document.getElementById('cfg-region').value = data.json.region || '1';
+                document.getElementById('cfg-llm-key').value = data.env.LLM_API_KEY || '';
+                document.getElementById('cfg-llm-base').value = data.env.LLM_API_BASE || '';
+                document.getElementById('cfg-llm-model').value = data.env.LLM_MODEL_NAME || '';
+                document.getElementById('cfg-llm-prompt').value = data.env.LLM_PROMPT || '';
+
+                document.getElementById('config-modal').classList.remove('hidden');
+            } catch (e) {
+                alert("Failed to load config: " + e.message);
+            }
+        });
+
+        document.getElementById('cfg-cancel-btn').addEventListener('click', () => {
+            document.getElementById('config-modal').classList.add('hidden');
+        });
+
+        document.getElementById('cfg-save-btn').addEventListener('click', async () => {
+            const btn = document.getElementById('cfg-save-btn');
+            btn.disabled = true;
+            btn.innerText = "Saving...";
+
+            const payload = {
+                sessionid: document.getElementById('cfg-sessionid').value,
+                region: document.getElementById('cfg-region').value,
+                llm_api_key: document.getElementById('cfg-llm-key').value,
+                llm_api_base: document.getElementById('cfg-llm-base').value,
+                llm_model_name: document.getElementById('cfg-llm-model').value,
+                llm_prompt: document.getElementById('cfg-llm-prompt').value
+            };
+
+            try {
+                const res = await fetch('/api/config', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                if (res.ok) {
+                    document.getElementById('config-modal').classList.add('hidden');
+                    fetchStatus(); // Refresh status (login state might have changed)
+                } else {
+                    alert("Failed to save config.");
+                }
+            } catch (e) {
+                alert("Network error: " + e.message);
+            } finally {
+                btn.disabled = false;
+                btn.innerText = "Save";
+            }
+        });
+
+        // Slides Logic
+        async function loadLessons() {
+            try {
+                let res = await fetch('/api/lessons');
+                res = handleAuthError(res);
+                const data = await res.json();
+                const list = document.getElementById('lessons-list');
+
+                if (!data.lessons || data.lessons.length === 0) {
+                    list.innerHTML = '<li class="text-gray-500 text-sm">No downloaded lessons found.</li>';
+                    return;
+                }
+
+                list.innerHTML = '';
+                data.lessons.forEach(lesson => {
+                    const li = document.createElement('li');
+                    li.innerHTML = `
+                        <details class="group">
+                            <summary class="font-medium cursor-pointer text-gray-700 hover:text-blue-600 py-1 select-none">
+                                ${lesson.name}
+                            </summary>
+                            <ul class="pl-4 mt-1 space-y-1 text-sm">
+                                ${lesson.presentations.map(pres =>
+                                    `<li><a href="#" class="text-gray-600 hover:text-blue-500 block py-1" onclick="loadSlides('${lesson.name}', '${pres}')">${pres}</a></li>`
+                                ).join('')}
+                            </ul>
+                        </details>
+                    `;
+                    list.appendChild(li);
+                });
+            } catch (e) {
+                console.error(e);
+            }
+        }
+
+        async function loadSlides(lessonName, presName) {
+            document.getElementById('slides-title').innerText = `${lessonName} - ${presName}`;
+            const container = document.getElementById('slides-container');
+            container.innerHTML = '<p class="text-center text-gray-500 mt-10">Loading slides...</p>';
+
+            try {
+                let res = await fetch(`/api/slides/${encodeURIComponent(lessonName)}/${encodeURIComponent(presName)}`);
+                res = handleAuthError(res);
+                const data = await res.json();
+
+                if (!data.images || data.images.length === 0) {
+                    container.innerHTML = '<p class="text-center text-gray-500 mt-10">No slides found in this presentation.</p>';
+                    return;
+                }
+
+                container.innerHTML = '';
+                data.images.forEach((img, index) => {
+                    // Use the thumbnail endpoint to save bandwidth!
+                    const thumbUrl = `/thumbnail/${encodeURIComponent(img.path)}`;
+                    const fullUrl = `/${encodeURIComponent(img.path)}`;
+
+                    // Generate a safe HTML ID that avoids btoa Unicode issues
+                    const safeId = `result-${index}-${Date.now()}`;
+
+                    const div = document.createElement('div');
+                    div.className = 'border rounded-lg p-4 bg-gray-50';
+                    div.innerHTML = `
+                        <div class="flex justify-between items-center mb-2">
+                            <span class="font-medium text-gray-700">Slide ${img.filename.split('.')[0]}</span>
+                            <div class="flex gap-2">
+                                <a href="${fullUrl}" target="_blank" class="text-xs bg-gray-200 hover:bg-gray-300 text-gray-700 px-2 py-1 rounded">View Original</a>
+                                <button onclick="solveSlide('${img.path}', this, '${safeId}')" class="text-xs bg-indigo-500 hover:bg-indigo-600 text-white px-2 py-1 rounded shadow">
+                                    Solve & Save
+                                </button>
+                            </div>
+                        </div>
+                        <img src="${thumbUrl}" loading="lazy" class="w-full h-auto object-contain rounded border border-gray-200" style="max-height: 400px;" alt="Slide ${img.filename}">
+                        <div class="mt-2 text-sm text-gray-700 bg-white p-2 rounded border hidden" id="${safeId}"></div>
+                    `;
+                    container.appendChild(div);
+                });
+
+            } catch (e) {
+                container.innerHTML = `<p class="text-center text-red-500 mt-10">Error loading slides: ${e.message}</p>`;
+            }
+        }
+
+        async function solveSlide(path, btnElem, resultDivId) {
+            btnElem.disabled = true;
+            btnElem.innerHTML = `<svg class="loading w-4 h-4 inline-block mr-1" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8h8a8 8 0 01-8 8v-8H4z"></path></svg> Solving...`;
+
+            const resultDiv = document.getElementById(resultDivId);
+            resultDiv.classList.remove('hidden');
+            resultDiv.innerHTML = '<span class="text-gray-500">Extracting text & processing...</span>';
+
+            try {
+                // Post to solve endpoint
+                let res = await fetch('/api/solve', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ image_path: path })
+                });
+                res = handleAuthError(res);
+                const data = await res.json();
+
+                if (data.error) {
+                    resultDiv.innerHTML = `<span class="text-red-500 font-medium">Error:</span> ${data.error}`;
+                } else {
+                    resultDiv.innerHTML = `
+                        <div class="mb-2"><span class="font-medium text-blue-600">Answer:</span> ${data.answer}</div>
+                        <div class="text-xs text-gray-500 border-t pt-1 whitespace-pre-wrap">${data.ocr_text}</div>
+                    `;
+                }
+            } catch (e) {
+                resultDiv.innerHTML = `<span class="text-red-500 font-medium">Network Error:</span> ${e.message}`;
+            } finally {
+                btnElem.disabled = false;
+                btnElem.innerHTML = 'Solve & Save';
+            }
+        }
+
+        // Login functionality
+        document.getElementById('login-btn').addEventListener('click', async () => {
+            const pk = document.getElementById('login-passkey').value;
+            const res = await fetch('/api/login', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ passkey: pk })
+            });
+            const data = await res.json();
+            if (data.status === "success") {
+                document.getElementById('login-overlay').classList.add('hidden');
+                document.getElementById('login-error').classList.add('hidden');
+                fetchStatus();
+                fetchLogs();
+                loadLessons();
+            } else {
+                document.getElementById('login-error').innerText = data.message || "Invalid passkey";
+                document.getElementById('login-error').classList.remove('hidden');
+            }
+        });
+
+        document.getElementById('login-passkey').addEventListener('keyup', (e) => {
+            if (e.key === 'Enter') document.getElementById('login-btn').click();
+        });
+
+        document.getElementById('logout-btn').addEventListener('click', async () => {
+            await fetch('/api/logout', { method: 'POST' });
+            document.getElementById('login-passkey').value = '';
+            document.getElementById('login-overlay').classList.remove('hidden');
+        });
+
+        // Initialize polling
+        fetchStatus();
+        fetchLogs();
+        loadLessons();
+        setInterval(fetchStatus, 10000);
+        setInterval(fetchLogs, 5000);
+    </script>
+</body>
+</html>

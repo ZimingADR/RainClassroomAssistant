@@ -15,6 +15,8 @@ from numpy import random
 #     from win11toast import toast
 
 lock = threading.Lock()
+# Shared lock specifically to prevent multiple PaddleOCR instances from loading into memory simultaneously
+ocr_lock = threading.Lock()
 
 
 def is_debug():

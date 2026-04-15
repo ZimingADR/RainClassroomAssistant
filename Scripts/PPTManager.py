@@ -24,12 +24,12 @@ class PPTManager:
         )
         self.downloadpath = downloadpath
 
-        self.lessondownloadpath = downloadpath + "\\" + self.lessonname
+        self.lessondownloadpath = os.path.join(downloadpath, self.lessonname)
 
-        self.cachedirpath = downloadpath + "\\rainclasscache"
-        self.lessonpath = self.cachedirpath + "\\" + self.lessonname
-        self.titlepath = self.lessonpath + "\\" + self.title
-        self.imgpath = self.titlepath + "\\" + self.timestamp
+        self.cachedirpath = os.path.join(downloadpath, "rainclasscache")
+        self.lessonpath = os.path.join(self.cachedirpath, self.lessonname)
+        self.titlepath = os.path.join(self.lessonpath, self.title)
+        self.imgpath = os.path.join(self.titlepath, self.timestamp)
 
         self.slides = data["slides"]
         self.width = data["width"]
@@ -102,62 +102,115 @@ class PPTManager:
 
     def add_hash(self, path):
         for img in os.listdir(path):
-            self.hash_list.add(self.get_md5(path + "\\" + img))
-            print(path + "\\" + img)
+            self.hash_list.add(self.get_md5(os.path.join(path, img)))
+            print(os.path.join(path, img))
 
     def generate_ppt(self):
+        import gc
+
+        from reportlab.lib.utils import ImageReader
+        from reportlab.pdfbase import pdfmetrics
+        from reportlab.pdfbase.ttfonts import TTFont
+        from reportlab.pdfgen import canvas
+
         pdf_name = self.title + ".pdf"
-        for slide in self.slides:
-            image_name = self.imgpath + "\\" + str(slide["index"]) + ".jpg"
-            md5 = self.get_md5(image_name)
-            self.md5_list.append(md5)
-            if "problem" in slide.keys():
-                problem = slide["problem"]
-                # print(problem)
-                img = Image.open(image_name)
-                font = ImageFont.truetype("C:\\Windows\\Fonts\\msyh.ttc", 30)
-                draw = ImageDraw.Draw(img)
-                draw.text(
-                    (50, 50),
-                    str(problem["answers"]),
-                    fill=(255, 0, 0),
-                    font=font,
+
+        # Keep original cache for web UI, so we DO NOT delete the images
+        # We output to lessondownloadpath
+        final_pdf_path = os.path.join(self.lessondownloadpath, pdf_name)
+        if os.path.exists(final_pdf_path):
+            pdf_name = self.title + "_" + str(self.timeinfo) + ".pdf"
+            final_pdf_path = os.path.join(self.lessondownloadpath, pdf_name)
+
+        c = canvas.Canvas(final_pdf_path, pagesize=(self.width, self.height))
+        c.setAuthor("RainClassroom Headless Assistant")
+
+        # Acquire global OCR lock before loading PaddleOCR to prevent OOM
+        from Scripts.Utils import ocr_lock
+
+        ocr_lock.acquire()
+
+        try:
+            # Lazy load OCR engine
+            from paddleocr import PaddleOCR
+
+            ocr = PaddleOCR(
+                use_angle_cls=True, lang="ch", use_gpu=False, show_log=False
+            )
+        except Exception as e:
+            ocr_lock.release()
+            raise e
+
+        try:
+            # Look for a default Chinese font
+            font_path = "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc"
+            if not os.path.exists(font_path):
+                # fallback for typical linux GUI if present
+                font_path = "/usr/share/fonts/truetype/arphic/ukai.ttc"
+            if os.path.exists(font_path):
+                pdfmetrics.registerFont(TTFont("CH", font_path))
+                font_name = "CH"
+            else:
+                font_name = None  # Set to None to indicate missing font
+        except Exception:
+            font_name = None
+
+        try:
+            for slide in self.slides:
+                image_name = os.path.join(self.imgpath, str(slide["index"]) + ".jpg")
+                if not os.path.exists(image_name):
+                    continue
+
+                # Draw the image on the PDF canvas
+                c.drawImage(
+                    ImageReader(image_name), 0, 0, width=self.width, height=self.height
                 )
-                img.save(image_name)
-        with open(self.imgpath + "\\md5.txt", "w") as f:
-            for md5 in self.md5_list:
-                f.write(md5 + "\n")
-        hash = self.get_sha256(self.imgpath + "\\md5.txt")
-        print(self.title + ":" + hash)
-        for pdf in os.scandir(self.downloadpath):
-            if pdf.path == self.downloadpath + "\\" + pdf_name:
-                os.replace(pdf.path, self.lessondownloadpath + "\\" + pdf_name)
-        for pdf in os.scandir(self.lessondownloadpath):
-            if pdf.name.endswith(".pdf"):
-                try:
-                    keywords = PyPDF2.PdfReader(open(pdf.path, "rb")).metadata.get(
-                        "/Keywords"
-                    )
-                    if hash == keywords:
-                        return pdf.name
-                except Exception as e:
-                    print(e)
-        ppt = FPDF("L", "pt", [self.height, self.width])
-        ppt.set_keywords(hash)
-        ppt.set_author("RainClassroom")
-        for slide in self.slides:
-            image_name = self.imgpath + "\\" + str(slide["index"]) + ".jpg"
-            ppt.add_page()
-            ppt.image(image_name, 0, 0, h=self.height, w=self.width)
-        if os.path.exists(self.lessondownloadpath + "\\" + pdf_name):
-            pdf_name = self.title + str(self.timeinfo) + ".pdf"
-        ppt.output(self.lessondownloadpath + "\\" + pdf_name)
+
+                # Extract OCR to create searchable text layer
+                result = ocr.ocr(image_name, cls=True)
+                if result and result[0] and font_name:
+                    for line in result[0]:
+                        box = line[0]
+                        text = line[1][0]
+
+                        # Compute bounding box
+                        x0 = min([p[0] for p in box])
+                        y0 = min([p[1] for p in box])
+                        x1 = max([p[0] for p in box])
+                        y1 = max([p[1] for p in box])
+
+                        box_width = x1 - x0
+                        box_height = y1 - y0
+
+                        # reportlab y is bottom-up, paddleocr y is top-down
+                        pdf_y = self.height - y1
+
+                        c.saveState()
+                        # Make text transparent
+                        c.setFillAlpha(0)
+
+                        # Scale text font size roughly based on box height
+                        c.setFont(font_name, box_height)
+
+                        # Draw text over the image
+                        c.drawString(x0, pdf_y, text)
+                        c.restoreState()
+
+                c.showPage()  # End slide
+
+            c.save()
+
+        finally:
+            # Always ensure lock and memory are released!
+            del ocr
+            gc.collect()
+            ocr_lock.release()
+
         return pdf_name
 
     def delete_cache(self):
-        for file in os.listdir(self.imgpath):
-            os.remove(self.imgpath + "\\" + file)
-        os.rmdir(self.imgpath)
+        # We DO NOT delete cache anymore because the Web UI needs the images.
+        pass
 
     def start(self):
         if self.title_dict.get(self.title) is None:
@@ -186,7 +239,7 @@ class PPTManager:
             if url == "":
                 return
             index = slide["index"]
-            image_name = self.imgpath + "\\" + str(index) + ".jpg"
+            image_name = os.path.join(self.imgpath, str(index) + ".jpg")
             with open(image_name, "wb") as f:
                 f.write(requests.get(url).content)
 
